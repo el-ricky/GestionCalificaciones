@@ -10,6 +10,29 @@ class LocalRepository(context: Context) {
 
     // ── Cursos ──────────────────────────────────────────
 
+    // Guarda o actualiza SOLO la metadata ligera de un curso (lo que el profe
+    // llamo "la tablita"): id, nombre, periodo, cuatrimestre, profesor.
+    // Preserva visible/tieneDetalle si el curso ya existia en Room.
+    suspend fun guardarCursoLigero(curso: Curso) {
+        val previo = dao.obtenerCurso(curso.id)
+        dao.insertarCurso(
+            CursoEntity(
+                id = curso.id,
+                nombreMateria = curso.nombreMateria,
+                periodoCodigo = curso.periodoCodigo,
+                profesor = curso.profesor,
+                carrera = curso.carrera,
+                cuatrimestreNivel = curso.cuatrimestreNivel,
+                totalAlumnos = curso.alumnos,
+                fechaDescarga = previo?.fechaDescarga ?: System.currentTimeMillis(),
+                visible = previo?.visible ?: true,
+                tieneDetalle = previo?.tieneDetalle ?: false
+            )
+        )
+    }
+
+    // Guarda el curso completo y lo marca con detalle descargado y visible.
+    // Se usa cuando se descarga por primera vez o se "muestra" un curso oculto.
     suspend fun guardarCurso(curso: Curso) {
         dao.insertarCurso(
             CursoEntity(
@@ -19,17 +42,27 @@ class LocalRepository(context: Context) {
                 profesor = curso.profesor,
                 carrera = curso.carrera,
                 cuatrimestreNivel = curso.cuatrimestreNivel,
-                totalAlumnos = curso.alumnos
+                totalAlumnos = curso.alumnos,
+                fechaDescarga = System.currentTimeMillis(),
+                visible = true,
+                tieneDetalle = true
             )
         )
     }
 
     suspend fun obtenerCursosDescargados(): List<CursoEntity> {
-        return dao.obtenerCursos()
+        return dao.obtenerCursosVisibles()
+    }
+
+    suspend fun obtenerCursosOcultos(): List<CursoEntity> {
+        return dao.obtenerCursosOcultos()
     }
 
     suspend fun cursosDescargados(): Set<Int> {
-        return dao.obtenerCursos().map { it.id }.toSet()
+        return dao.obtenerCursosVisibles()
+            .filter { it.tieneDetalle }
+            .map { it.id }
+            .toSet()
     }
 
     suspend fun eliminarCurso(cursoId: Int) {
@@ -37,9 +70,27 @@ class LocalRepository(context: Context) {
         dao.eliminarAlumnos(cursoId)
     }
 
+    // Oculta un curso: borra su detalle pesado (alumnos, firmas) de Room,
+    // pero conserva la fila ligera en la tabla cursos.
+    suspend fun ocultarCurso(cursoId: Int) {
+        dao.eliminarAlumnos(cursoId)
+        dao.actualizarVisibilidad(cursoId, false)
+        dao.actualizarTieneDetalle(cursoId, false)
+    }
+
+    // Marca un curso como visible de nuevo. El detalle (alumnos/firmas) se
+    // debe volver a descargar aparte, con guardarCurso + guardarAlumnos.
+    suspend fun mostrarCurso(cursoId: Int) {
+        dao.actualizarVisibilidad(cursoId, true)
+    }
+
     // ── Alumnos ──────────────────────────────────────────
     suspend fun guardarAlumnos(cursoId: Int, alumnos: List<Alumno>) {
+        // Leer los totales ya guardados para no perderlos al reinsertar
+        val existentes = dao.obtenerAlumnos(cursoId).associateBy { it.matricula }
+
         val entities = alumnos.map { a ->
+            val previo = existentes[a.matricula]
             AlumnoEntity(
                 id = a.id,
                 cursoId = cursoId,
@@ -62,9 +113,16 @@ class LocalRepository(context: Context) {
                 examen_mes3 = a.examen_mes3,
                 total_mes3 = a.total_mes3,
                 acta_mes3 = a.acta_mes3,
-                totalFirmas_mes1 = 0,  // Inicializar en 0
-                totalFirmas_mes2 = 0,  // Inicializar en 0
-                totalFirmas_mes3 = 0   // Inicializar en 0
+                // Preservar los totales ya descargados en vez de resetearlos a 0
+                totalFirmas_mes1 = previo?.totalFirmas_mes1 ?: 0,
+                totalFirmas_mes2 = previo?.totalFirmas_mes2 ?: 0,
+                totalFirmas_mes3 = previo?.totalFirmas_mes3 ?: 0,
+                firmasExcel_mes1 = previo?.firmasExcel_mes1 ?: 0,
+                firmasExcel_mes2 = previo?.firmasExcel_mes2 ?: 0,
+                firmasExcel_mes3 = previo?.firmasExcel_mes3 ?: 0,
+                firmasMovil_mes1 = previo?.firmasMovil_mes1 ?: 0,
+                firmasMovil_mes2 = previo?.firmasMovil_mes2 ?: 0,
+                firmasMovil_mes3 = previo?.firmasMovil_mes3 ?: 0
             )
         }
         dao.insertarAlumnos(entities)
@@ -81,12 +139,42 @@ class LocalRepository(context: Context) {
         dao.actualizarTotalFirmas(matricula, cursoId, mes1, mes2, mes3)
     }
 
+    suspend fun guardarFirmasDetalle(
+        matricula: String,
+        cursoId: Int,
+        excelMes1: Int,
+        excelMes2: Int,
+        excelMes3: Int,
+        movilMes1: Int,
+        movilMes2: Int,
+        movilMes3: Int
+    ) {
+        dao.actualizarFirmasDetalle(
+            matricula, cursoId,
+            excelMes1, excelMes2, excelMes3,
+            movilMes1, movilMes2, movilMes3
+        )
+    }
+
     suspend fun obtenerAlumnos(cursoId: Int): List<AlumnoEntity> {
         return dao.obtenerAlumnos(cursoId)
     }
 
     suspend fun verificarAlumno(matricula: String, cursoId: Int): AlumnoEntity? {
         return dao.obtenerAlumno(matricula, cursoId)
+    }
+
+    // ── Maximos por grupo ─────────────────────────────────
+
+    suspend fun guardarMaximosGrupo(cursoId: Int, mes: Int, maximos: Map<String, Int>) {
+        val entities = maximos.map { (grupo, max) ->
+            MaximoGrupoEntity(cursoId = cursoId, mes = mes, grupo = grupo, maximo = max)
+        }
+        dao.insertarMaximosGrupo(entities)
+    }
+
+    suspend fun obtenerMaximosGrupo(cursoId: Int, mes: Int): Map<String, Int> {
+        return dao.obtenerMaximosGrupo(cursoId, mes).associate { it.grupo to it.maximo }
     }
 
     // ── Firmas locales ───────────────────────────────────

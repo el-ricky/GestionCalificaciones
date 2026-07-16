@@ -28,5 +28,11 @@ data class AlumnoEntity(
     val acta_mes3: Double,
     val totalFirmas_mes1: Int = 0,
     val totalFirmas_mes2: Int = 0,
-    val totalFirmas_mes3: Int = 0
+    val totalFirmas_mes3: Int = 0,
+    val firmasExcel_mes1: Int = 0,
+    val firmasExcel_mes2: Int = 0,
+    val firmasExcel_mes3: Int = 0,
+    val firmasMovil_mes1: Int = 0,
+    val firmasMovil_mes2: Int = 0,
+    val firmasMovil_mes3: Int = 0
 )

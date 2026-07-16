@@ -21,5 +21,7 @@ data class GrupoFirmas(
 data class AlumnoFirmas(
     val matricula: String,
     val nombre: String,
-    val total_firmas: Int
+    val total_firmas: Int,
+    val total_firmas_excel: Int = 0,
+    val total_firmas_movil: Int = 0
 )

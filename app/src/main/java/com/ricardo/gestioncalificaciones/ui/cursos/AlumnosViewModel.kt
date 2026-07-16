@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ricardo.gestioncalificaciones.data.local.AlumnoEntity
 import com.ricardo.gestioncalificaciones.data.local.LocalRepository
 import com.ricardo.gestioncalificaciones.data.model.Alumno
 import com.ricardo.gestioncalificaciones.data.model.CursoDetalle
@@ -40,6 +41,20 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
     private val _totalFirmasPorAlumno = MutableStateFlow<Map<String, Int>>(emptyMap())
     val totalFirmasPorAlumno: StateFlow<Map<String, Int>> = _totalFirmasPorAlumno
 
+    // #Excel - total_firmas_excel del servidor o desde SQLite (offline)
+    private val _firmasExcelPorAlumno = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val firmasExcelPorAlumno: StateFlow<Map<String, Int>> = _firmasExcelPorAlumno
+
+    // #App - total_firmas_movil del servidor o desde SQLite (offline)
+    private val _firmasMovilPorAlumno = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val firmasMovilPorAlumno: StateFlow<Map<String, Int>> = _firmasMovilPorAlumno
+
+    // Maximo de firmas por grupo (ej: "A" -> 61), viene de max_firmas_grupo
+    // del servidor. Se guarda en Room (tabla maximos_grupo) para poder
+    // mostrarlo tambien sin internet.
+    private val _maximosPorGrupo = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val maximosPorGrupo: StateFlow<Map<String, Int>> = _maximosPorGrupo
+
     private var cursoIdActual: Int = 0
 
     fun seleccionarMes(mes: Int) {
@@ -59,30 +74,7 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
             // Cargar desde local primero
             val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
             if (alumnosLocales.isNotEmpty()) {
-                _alumnos.value = alumnosLocales.map { entity ->
-                    Alumno(
-                        id = entity.id,
-                        grupo = entity.grupo,
-                        token = entity.token,
-                        matricula = entity.matricula,
-                        nombre = entity.nombre,
-                        firmas_mes1 = entity.firmas_mes1,
-                        proyecto_mes1 = entity.proyecto_mes1,
-                        examen_mes1 = entity.examen_mes1,
-                        total_mes1 = entity.total_mes1,
-                        acta_mes1 = entity.acta_mes1,
-                        firmas_mes2 = entity.firmas_mes2,
-                        proyecto_mes2 = entity.proyecto_mes2,
-                        examen_mes2 = entity.examen_mes2,
-                        total_mes2 = entity.total_mes2,
-                        acta_mes2 = entity.acta_mes2,
-                        firmas_mes3 = entity.firmas_mes3,
-                        proyecto_mes3 = entity.proyecto_mes3,
-                        examen_mes3 = entity.examen_mes3,
-                        total_mes3 = entity.total_mes3,
-                        acta_mes3 = entity.acta_mes3
-                    )
-                }
+                _alumnos.value = alumnosLocales.map { it.aAlumno() }
                 cargarFirmasLocales(cursoId, _mesSeleccionado.value)
                 cargarTotalFirmas(cursoId, _mesSeleccionado.value)
                 _error.value = null
@@ -95,6 +87,48 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
             refrescarDesdeServidor(cursoId)
         }
     }
+
+    // Recarga SOLO desde Room, sin pegarle al servidor. Se usa cuando la
+    // senal de sincronizacion automatica (SyncSignal) avisa que Room ya
+    // fue actualizado por el timer en segundo plano: aqui no hace falta
+    // volver a pedir nada por red, solo reflejar en pantalla lo que el
+    // timer ya guardo.
+    fun recargarDesdeRoom(cursoId: Int, mes: Int) {
+        viewModelScope.launch {
+            // Se activa y desactiva brevemente el flag de carga para forzar
+            // que la pantalla re-evalue su rama del "when" (imita lo que
+            // hace el pull-to-refresh manual, que si se refleja en pantalla).
+            _cargando.value = true
+            val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
+            _alumnos.value = alumnosLocales.map { it.aAlumno() }
+            cargarFirmasLocales(cursoId, mes)
+            cargarTotalFirmasDesdeSQLite(cursoId, mes)
+            _cargando.value = false
+        }
+    }
+
+    private fun AlumnoEntity.aAlumno() = Alumno(
+        id = id,
+        grupo = grupo,
+        token = token,
+        matricula = matricula,
+        nombre = nombre,
+        firmas_mes1 = firmas_mes1,
+        proyecto_mes1 = proyecto_mes1,
+        examen_mes1 = examen_mes1,
+        total_mes1 = total_mes1,
+        acta_mes1 = acta_mes1,
+        firmas_mes2 = firmas_mes2,
+        proyecto_mes2 = proyecto_mes2,
+        examen_mes2 = examen_mes2,
+        total_mes2 = total_mes2,
+        acta_mes2 = acta_mes2,
+        firmas_mes3 = firmas_mes3,
+        proyecto_mes3 = proyecto_mes3,
+        examen_mes3 = examen_mes3,
+        total_mes3 = total_mes3,
+        acta_mes3 = acta_mes3
+    )
 
     fun cargarFirmas(cursoId: Int, mes: Int) {
         viewModelScope.launch {
@@ -127,16 +161,27 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
                     response: Response<FirmasResponse>
                 ) {
                     if (response.isSuccessful) {
-                        val mapa = mutableMapOf<String, Int>()
+                        val mapaTotal = mutableMapOf<String, Int>()
+                        val mapaExcel = mutableMapOf<String, Int>()
+                        val mapaMovil = mutableMapOf<String, Int>()
+                        val mapaMaximos = mutableMapOf<String, Int>()
                         response.body()?.grupos?.forEach { grupo ->
+                            mapaMaximos[grupo.grupo] = grupo.max_firmas_grupo
                             grupo.alumnos.forEach { alumno ->
-                                mapa[alumno.matricula] = alumno.total_firmas
+                                mapaTotal[alumno.matricula] = alumno.total_firmas
+                                mapaExcel[alumno.matricula] = alumno.total_firmas_excel
+                                mapaMovil[alumno.matricula] = alumno.total_firmas_movil
                             }
                         }
-                        _totalFirmasPorAlumno.value = mapa
+                        _maximosPorGrupo.value = mapaMaximos
+                        _totalFirmasPorAlumno.value = mapaTotal
+                        _firmasExcelPorAlumno.value = mapaExcel
+                        _firmasMovilPorAlumno.value = mapaMovil
                         // Guardar en SQLite para uso offline
                         viewModelScope.launch {
-                            guardarTotalFirmasEnSQLite(cursoId, mapa)
+                            guardarTotalFirmasEnSQLite(cursoId, mes, mapaTotal)
+                            guardarFirmasDetalleEnSQLite(cursoId, mes, mapaExcel, mapaMovil)
+                            localRepo.guardarMaximosGrupo(cursoId, mes, mapaMaximos)
                         }
                     }
                 }
@@ -149,27 +194,89 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
 
     private suspend fun cargarTotalFirmasDesdeSQLite(cursoId: Int, mes: Int) {
         val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
-        val mapa = mutableMapOf<String, Int>()
+        val mapaTotal = mutableMapOf<String, Int>()
+        val mapaExcel = mutableMapOf<String, Int>()
+        val mapaMovil = mutableMapOf<String, Int>()
         alumnosLocales.forEach { entity ->
             val total = when (mes) {
                 1 -> entity.totalFirmas_mes1
                 2 -> entity.totalFirmas_mes2
                 else -> entity.totalFirmas_mes3
             }
-            mapa[entity.matricula] = total
+            val excel = when (mes) {
+                1 -> entity.firmasExcel_mes1
+                2 -> entity.firmasExcel_mes2
+                else -> entity.firmasExcel_mes3
+            }
+            val movil = when (mes) {
+                1 -> entity.firmasMovil_mes1
+                2 -> entity.firmasMovil_mes2
+                else -> entity.firmasMovil_mes3
+            }
+            mapaTotal[entity.matricula] = total
+            mapaExcel[entity.matricula] = excel
+            mapaMovil[entity.matricula] = movil
         }
-        if (mapa.isNotEmpty()) {
-            _totalFirmasPorAlumno.value = mapa
+        if (mapaTotal.isNotEmpty()) {
+            _totalFirmasPorAlumno.value = mapaTotal
+            _firmasExcelPorAlumno.value = mapaExcel
+            _firmasMovilPorAlumno.value = mapaMovil
+        }
+
+        _maximosPorGrupo.value = localRepo.obtenerMaximosGrupo(cursoId, mes)
+
+    }
+
+    private suspend fun guardarTotalFirmasEnSQLite(cursoId: Int, mes: Int, mapa: Map<String, Int>) {
+        // Actualiza solo el mes correspondiente para cada alumno,
+        // conservando los totales ya guardados de los otros dos meses.
+        val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
+        alumnosLocales.forEach { entity ->
+            val nuevoTotal = mapa[entity.matricula] ?: return@forEach
+            val mes1 = if (mes == 1) nuevoTotal else entity.totalFirmas_mes1
+            val mes2 = if (mes == 2) nuevoTotal else entity.totalFirmas_mes2
+            val mes3 = if (mes == 3) nuevoTotal else entity.totalFirmas_mes3
+            localRepo.guardarTotalFirmas(
+                matricula = entity.matricula,
+                cursoId = cursoId,
+                mes1 = mes1,
+                mes2 = mes2,
+                mes3 = mes3
+            )
         }
     }
 
-    private suspend fun guardarTotalFirmasEnSQLite(cursoId: Int, mapa: Map<String, Int>) {
-        // Guardar los totales para cada mes en SQLite
-        // Esto se hace en CursosViewModel.descargarFirmasDeTodosLosMeses()
-        // pero aquí lo dejamos como respaldo
-        mapa.forEach { (matricula, total) ->
-            // Solo guardamos para el mes actual
-            // Los otros meses ya se guardaron durante la descarga
+    private suspend fun guardarFirmasDetalleEnSQLite(
+        cursoId: Int,
+        mes: Int,
+        mapaExcel: Map<String, Int>,
+        mapaMovil: Map<String, Int>
+    ) {
+        // Igual que con el total: solo actualiza el mes correspondiente,
+        // conservando los valores ya guardados de los otros dos meses.
+        val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
+        alumnosLocales.forEach { entity ->
+            val nuevoExcel = mapaExcel[entity.matricula] ?: return@forEach
+            val nuevoMovil = mapaMovil[entity.matricula] ?: return@forEach
+
+            val excelMes1 = if (mes == 1) nuevoExcel else entity.firmasExcel_mes1
+            val excelMes2 = if (mes == 2) nuevoExcel else entity.firmasExcel_mes2
+            val excelMes3 = if (mes == 3) nuevoExcel else entity.firmasExcel_mes3
+
+            val movilMes1 = if (mes == 1) nuevoMovil else entity.firmasMovil_mes1
+            val movilMes2 = if (mes == 2) nuevoMovil else entity.firmasMovil_mes2
+            val movilMes3 = if (mes == 3) nuevoMovil else entity.firmasMovil_mes3
+
+            localRepo.guardarFirmasDetalle(
+                matricula = entity.matricula,
+                cursoId = cursoId,
+                excelMes1 = excelMes1,
+                excelMes2 = excelMes2,
+                excelMes3 = excelMes3,
+                movilMes1 = movilMes1,
+                movilMes2 = movilMes2,
+                movilMes3 = movilMes3
+            )
         }
     }
 
@@ -188,30 +295,7 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
                                 localRepo.guardarAlumnos(cursoId, detalle.alumnos)
                                 // Recargar desde local con datos actualizados
                                 val alumnosActualizados = localRepo.obtenerAlumnos(cursoId)
-                                _alumnos.value = alumnosActualizados.map { entity ->
-                                    Alumno(
-                                        id = entity.id,
-                                        grupo = entity.grupo,
-                                        token = entity.token,
-                                        matricula = entity.matricula,
-                                        nombre = entity.nombre,
-                                        firmas_mes1 = entity.firmas_mes1,
-                                        proyecto_mes1 = entity.proyecto_mes1,
-                                        examen_mes1 = entity.examen_mes1,
-                                        total_mes1 = entity.total_mes1,
-                                        acta_mes1 = entity.acta_mes1,
-                                        firmas_mes2 = entity.firmas_mes2,
-                                        proyecto_mes2 = entity.proyecto_mes2,
-                                        examen_mes2 = entity.examen_mes2,
-                                        total_mes2 = entity.total_mes2,
-                                        acta_mes2 = entity.acta_mes2,
-                                        firmas_mes3 = entity.firmas_mes3,
-                                        proyecto_mes3 = entity.proyecto_mes3,
-                                        examen_mes3 = entity.examen_mes3,
-                                        total_mes3 = entity.total_mes3,
-                                        acta_mes3 = entity.acta_mes3
-                                    )
-                                }
+                                _alumnos.value = alumnosActualizados.map { it.aAlumno() }
                                 cargarTotalFirmas(cursoId, _mesSeleccionado.value)
                             }
                         }

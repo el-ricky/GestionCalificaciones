@@ -18,6 +18,18 @@ interface AppDao {
     @Query("DELETE FROM cursos WHERE id = :cursoId")
     suspend fun eliminarCurso(cursoId: Int)
 
+    @Query("SELECT * FROM cursos WHERE visible = 1")
+    suspend fun obtenerCursosVisibles(): List<CursoEntity>
+
+    @Query("SELECT * FROM cursos WHERE visible = 0")
+    suspend fun obtenerCursosOcultos(): List<CursoEntity>
+
+    @Query("UPDATE cursos SET visible = :visible WHERE id = :cursoId")
+    suspend fun actualizarVisibilidad(cursoId: Int, visible: Boolean)
+
+    @Query("UPDATE cursos SET tieneDetalle = :tieneDetalle WHERE id = :cursoId")
+    suspend fun actualizarTieneDetalle(cursoId: Int, tieneDetalle: Boolean)
+
     // ── Alumnos ──────────────────────────────────────────
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertarAlumnos(alumnos: List<AlumnoEntity>)
@@ -46,6 +58,34 @@ interface AppDao {
         mes3: Int
     )
 
+    @Query("""
+        UPDATE alumnos SET 
+        firmasExcel_mes1 = :excelMes1,
+        firmasExcel_mes2 = :excelMes2,
+        firmasExcel_mes3 = :excelMes3,
+        firmasMovil_mes1 = :movilMes1,
+        firmasMovil_mes2 = :movilMes2,
+        firmasMovil_mes3 = :movilMes3
+        WHERE matricula = :matricula AND cursoId = :cursoId
+    """)
+    suspend fun actualizarFirmasDetalle(
+        matricula: String,
+        cursoId: Int,
+        excelMes1: Int,
+        excelMes2: Int,
+        excelMes3: Int,
+        movilMes1: Int,
+        movilMes2: Int,
+        movilMes3: Int
+    )
+
+    // ── Maximos por grupo ─────────────────────────────────
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertarMaximosGrupo(maximos: List<MaximoGrupoEntity>)
+
+    @Query("SELECT * FROM maximos_grupo WHERE cursoId = :cursoId AND mes = :mes")
+    suspend fun obtenerMaximosGrupo(cursoId: Int, mes: Int): List<MaximoGrupoEntity>
+
     // ── Firmas locales ───────────────────────────────────
     @Insert
     suspend fun insertarFirma(firma: FirmaLocalEntity)
@@ -64,4 +104,5 @@ interface AppDao {
 
     @Query("SELECT COUNT(*) FROM firmas_locales WHERE cursoId = :cursoId AND sincronizada = 0")
     suspend fun contarFirmasPendientesCurso(cursoId: Int): Int
+
 }

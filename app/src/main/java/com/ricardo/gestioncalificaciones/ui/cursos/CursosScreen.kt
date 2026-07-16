@@ -3,6 +3,8 @@ package com.ricardo.gestioncalificaciones.ui.cursos
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,9 +37,10 @@ fun CursosScreen(
     val sincronizando by viewModel.sincronizando.collectAsState()
     val mensajeSincronizacion by viewModel.mensajeSincronizacion.collectAsState()
     val mostrarBottomSheet by viewModel.mostrarBottomSheet.collectAsState()
-    val cursosSeleccionados by viewModel.cursosSeleccionados.collectAsState()
-    val cargandoCursosTodos by viewModel.cargandoCursosTodos.collectAsState()
-    val descargandoMultiple by viewModel.descargandoMultiple.collectAsState()
+    val cursosOcultos by viewModel.cursosOcultos.collectAsState()
+    val cargandoCursosOcultos by viewModel.cargandoCursosOcultos.collectAsState()
+    val mostrando by viewModel.mostrando.collectAsState()
+    val ocultando by viewModel.ocultando.collectAsState()
     val fechasDescarga by viewModel.fechasDescarga.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -74,13 +77,13 @@ fun CursosScreen(
                     .padding(16.dp)
             ) {
                 Text(
-                    "Todos los cursos",
+                    "Cursos ocultos",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
 
-                if (cargandoCursosTodos) {
+                if (cargandoCursosOcultos) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -89,23 +92,32 @@ fun CursosScreen(
                     ) {
                         CircularProgressIndicator()
                     }
+                } else if (cursosOcultos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No tienes cursos ocultos",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(cursos) { curso ->
-                            val estaDescargado = curso.id in cursosDescargados
-                            val seleccionado = curso.id in cursosSeleccionados
+                        items(cursosOcultos) { curso ->
+                            val estaMostrando = curso.id in mostrando
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = when {
-                                        estaDescargado -> MaterialTheme.colorScheme.surfaceVariant
-                                        seleccionado -> MaterialTheme.colorScheme.primaryContainer
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
-                                    }
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                                 )
                             ) {
                                 Row(
@@ -130,52 +142,25 @@ fun CursosScreen(
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (estaDescargado) {
-                                            Text(
-                                                "Descargado",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(top = 4.dp)
-                                            )
-                                        }
                                     }
-                                    if (!estaDescargado) {
-                                        Checkbox(
-                                            checked = seleccionado,
-                                            onCheckedChange = {
-                                                viewModel.toggleSeleccion(curso.id)
-                                            }
-                                        )
+                                    Button(
+                                        onClick = { viewModel.mostrarCurso(curso) },
+                                        enabled = !estaMostrando
+                                    ) {
+                                        if (estaMostrando) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        } else {
+                                            Text("Mostrar", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = { viewModel.descargarSeleccionados() },
-                        enabled = cursosSeleccionados.isNotEmpty() && !descargandoMultiple,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (descargandoMultiple) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Descargando...")
-                        } else {
-                            Text(
-                                if (cursosSeleccionados.isEmpty()) "Selecciona cursos"
-                                else "Descargar ${cursosSeleccionados.size} curso(s)"
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
@@ -189,6 +174,7 @@ fun CursosScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
             .padding(16.dp)
     ) {
         Row(
@@ -203,7 +189,7 @@ fun CursosScreen(
                 color = MaterialTheme.colorScheme.primary
             )
             OutlinedButton(onClick = { viewModel.abrirBottomSheet() }) {
-                Text("Ver todos", fontSize = 12.sp)
+                Text("Ver ocultos", fontSize = 12.sp)
             }
         }
 
@@ -241,30 +227,30 @@ fun CursosScreen(
                     }
                 }
                 else -> {
-                    val cursosDescargadosList = cursos.filter { it.id in cursosDescargados }
-                    if (cursosDescargadosList.isEmpty()) {
+                    if (cursos.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    "No tienes cursos descargados",
+                                    "No tienes cursos visibles",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Button(onClick = { viewModel.abrirBottomSheet() }) {
-                                    Text("Ver todos los cursos")
+                                    Text("Ver cursos ocultos")
                                 }
                             }
                         }
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(cursosDescargadosList) { curso ->
+                            items(cursos) { curso ->
                                 CursoItem(
                                     curso = curso,
                                     firmasPendientes = firmasPendientesPorCurso[curso.id] ?: 0,
                                     estaSincronizando = curso.id in sincronizando,
+                                    estaOcultando = curso.id in ocultando,
                                     fechaDescarga = fechasDescarga[curso.id] ?: 0L,
                                     onClick = {
                                         onCursoClick(
@@ -277,7 +263,8 @@ fun CursosScreen(
                                             curso.alumnos
                                         )
                                     },
-                                    onSincronizar = { viewModel.sincronizarCurso(curso.id) }
+                                    onSincronizar = { viewModel.sincronizarCurso(curso.id) },
+                                    onOcultar = { viewModel.ocultarCurso(curso.id) }
                                 )
                             }
                         }
@@ -299,9 +286,11 @@ fun CursoItem(
     curso: Curso,
     firmasPendientes: Int,
     estaSincronizando: Boolean,
+    estaOcultando: Boolean = false,
     fechaDescarga: Long = 0L,
     onClick: () -> Unit = {},
-    onSincronizar: () -> Unit = {}
+    onSincronizar: () -> Unit = {},
+    onOcultar: () -> Unit = {}
 ) {
     Card(
         onClick = onClick,
@@ -309,12 +298,52 @@ fun CursoItem(
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = curso.nombreMateria,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Text(
+                    text = curso.nombreMateria,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+
+                var menuAbierto by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(
+                        onClick = { menuAbierto = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        if (estaOcultando) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Mas opciones"
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = menuAbierto,
+                        onDismissRequest = { menuAbierto = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Ocultar curso") },
+                            onClick = {
+                                menuAbierto = false
+                                onOcultar()
+                            },
+                            enabled = !estaOcultando
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {

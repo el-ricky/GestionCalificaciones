@@ -12,5 +12,7 @@ data class CursoEntity(
     val carrera: String,
     val cuatrimestreNivel: Int,
     val totalAlumnos: Int = 0,
-    val fechaDescarga: Long = System.currentTimeMillis()
+    val fechaDescarga: Long = System.currentTimeMillis(),
+    val visible: Boolean = true,
+    val tieneDetalle: Boolean = false
 )

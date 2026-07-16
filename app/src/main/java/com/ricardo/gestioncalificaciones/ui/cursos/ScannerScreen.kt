@@ -9,6 +9,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -72,10 +73,6 @@ fun ScannerScreen(
         }
     }
 
-    LaunchedEffect(resultado) {
-        if (resultado != null) escaneando = false
-    }
-
     LaunchedEffect(alumnoParaConfirmar) {
         if (alumnoParaConfirmar != null) escaneando = false
     }
@@ -129,6 +126,10 @@ fun ScannerScreen(
             confirmButton = {
                 Button(onClick = {
                     viewModel.confirmarFirmaOffline(alumno, nombreCurso, profesor)
+                    // Limpiar de inmediato y reactivar el escaneo, sin pantalla intermedia
+                    viewModel.limpiarEstado()
+                    scannerKey++
+                    escaneando = true
                 }) {
                     Text("Confirmar")
                 }
@@ -247,6 +248,25 @@ fun ScannerScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+
+                    // Overlay con fondo oscuro semi-transparente: el texto siempre es legible
+                    // sin importar que tan claro u oscuro sea lo que enfoca la camara.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
+                            .padding(vertical = 14.dp, horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Apunta la camara al codigo QR del alumno",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
                 } else if (!tieneCamara) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -264,55 +284,6 @@ fun ScannerScreen(
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("Procesando...")
-                }
-                resultado != null -> {
-                    if (resultado!!.success) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    "Firma registrada",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    resultado!!.alumno ?: "",
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text("Firmas en mes $mes: ${resultado!!.firmas_totales}")
-                            }
-                        }
-                    } else {
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer
-                            )
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    resultado!!.mensaje,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = {
-                        viewModel.limpiarEstado()
-                        scannerKey++
-                        escaneando = true
-                    }) {
-                        Text("Escanear otro QR")
-                    }
                 }
                 error != null -> {
                     Card(
@@ -334,13 +305,6 @@ fun ScannerScreen(
                     }) {
                         Text("Reintentar")
                     }
-                }
-                else -> {
-                    Text(
-                        "Apunta la camara al codigo QR del alumno",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
