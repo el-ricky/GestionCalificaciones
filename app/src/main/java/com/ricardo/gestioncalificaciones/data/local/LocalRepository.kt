@@ -12,7 +12,10 @@ class LocalRepository(context: Context) {
 
     // Guarda o actualiza SOLO la metadata ligera de un curso (lo que el profe
     // llamo "la tablita"): id, nombre, periodo, cuatrimestre, profesor.
-    // Preserva visible/tieneDetalle si el curso ya existia en Room.
+    // Preserva visible/tieneDetalle si el curso ya existia en Room. Si es
+    // un curso NUEVO (primera vez que la app lo ve, ej: primera apertura
+    // en un celular limpio), nace OCULTO por defecto: el profesor decide
+    // manualmente que cursos mostrar desde "Ver ocultos" -> "Mostrar".
     suspend fun guardarCursoLigero(curso: Curso) {
         val previo = dao.obtenerCurso(curso.id)
         dao.insertarCurso(
@@ -25,7 +28,7 @@ class LocalRepository(context: Context) {
                 cuatrimestreNivel = curso.cuatrimestreNivel,
                 totalAlumnos = curso.alumnos,
                 fechaDescarga = previo?.fechaDescarga ?: System.currentTimeMillis(),
-                visible = previo?.visible ?: true,
+                visible = previo?.visible ?: false,
                 tieneDetalle = previo?.tieneDetalle ?: false
             )
         )
