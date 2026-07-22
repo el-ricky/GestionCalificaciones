@@ -35,12 +35,37 @@ class ScannerViewModel(private val context: Context) : ViewModel() {
         val mes: Int
     )
 
-    fun registrarFirma(matricula: String, cursoId: Int, token: String, mes: Int) {
+    fun registrarFirma(
+        matricula: String,
+        cursoId: Int,
+        token: String,
+        mes: Int,
+        claveCursoQr: String
+    ) {
         viewModelScope.launch {
             _cargando.value = true
             _error.value = null
             _resultado.value = null
 
+            // 1. El curso activo (el que se esta escaneando) debe tener
+            // guardada su claveCurso, y esta debe coincidir con la que
+            // trae el QR. Si no coincide, el QR es de otro curso.
+            val cursoEntity = localRepo.obtenerCursoEntity(cursoId)
+            val claveCursoLocal = cursoEntity?.claveCurso
+
+            if (claveCursoLocal.isNullOrBlank()) {
+                _error.value = "Este curso aun no tiene clave de sincronizacion. Actualiza con internet e intenta de nuevo."
+                _cargando.value = false
+                return@launch
+            }
+
+            if (claveCursoLocal != claveCursoQr) {
+                _error.value = "El QR no corresponde a este curso."
+                _cargando.value = false
+                return@launch
+            }
+
+            // 2. Con el curso confirmado, se valida el alumno y su token.
             val alumno = localRepo.verificarAlumno(matricula, cursoId)
 
             if (alumno == null) {

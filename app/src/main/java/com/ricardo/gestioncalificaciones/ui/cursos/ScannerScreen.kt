@@ -1,9 +1,5 @@
 package com.ricardo.gestioncalificaciones.ui.cursos
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -43,11 +39,16 @@ fun ScannerScreen(
     profesor: String = "",
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // El permiso de camara se gestiona en MainActivity (fuera de Compose)
+    // y se recibe aqui ya resuelto, para evitar el bug de requestCode que
+    // ocurre al registrar un ActivityResultLauncher dentro de Compose
+    // sobre un FragmentActivity. Ver comentario en MainActivity.kt.
+    permisoCamaraConcedido: Boolean = false,
+    onPedirPermisoCamara: () -> Unit = {},
     viewModel: ScannerViewModel = viewModel(
         factory = ScannerViewModel.Factory(LocalContext.current)
     )
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val resultado by viewModel.resultado.collectAsState()
@@ -55,21 +56,13 @@ fun ScannerScreen(
     val error by viewModel.error.collectAsState()
     val alumnoParaConfirmar by viewModel.alumnoParaConfirmar.collectAsState()
 
-    var tieneCamara by remember { mutableStateOf(false) }
+    val tieneCamara = permisoCamaraConcedido
     var escaneando by remember { mutableStateOf(true) }
     var scannerKey by remember { mutableStateOf(0) }
 
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> tieneCamara = granted }
-
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            tieneCamara = true
-        } else {
-            launcher.launch(Manifest.permission.CAMERA)
+        if (!permisoCamaraConcedido) {
+            onPedirPermisoCamara()
         }
     }
 
@@ -210,16 +203,21 @@ fun ScannerScreen(
                                                                         try {
                                                                             val json = JSONObject(raw)
                                                                             val qrData = QrData(
-                                                                                id = json.getString("id"),
-                                                                                curso = json.getString("curso"),
-                                                                                token = json.getString("token")
+                                                                                matricula = json.getString("matricula"),
+                                                                                clave_curso = json.getString("clave_curso"),
+                                                                                clave_materia = json.optString("clave_materia", ""),
+                                                                                id_profesor = json.optInt("id_profesor", 0),
+                                                                                token = json.getString("token"),
+                                                                                periodo = json.optString("periodo", ""),
+                                                                                cuatrimestre = json.optInt("cuatrimestre", 0)
                                                                             )
                                                                             escaneando = false
                                                                             viewModel.registrarFirma(
-                                                                                matricula = qrData.id,
+                                                                                matricula = qrData.matricula,
                                                                                 cursoId = cursoId,
                                                                                 token = qrData.token,
-                                                                                mes = mes
+                                                                                mes = mes,
+                                                                                claveCursoQr = qrData.clave_curso
                                                                             )
                                                                         } catch (e: Exception) {
                                                                             android.util.Log.e("SCANNER", "Error: ${e.message}")

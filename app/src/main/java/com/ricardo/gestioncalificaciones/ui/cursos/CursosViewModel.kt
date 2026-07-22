@@ -23,7 +23,10 @@ import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
 
-class CursosViewModel(private val context: Context) : ViewModel() {
+class CursosViewModel(
+    private val context: Context,
+    private val idProfesor: Int
+) : ViewModel() {
 
     private val localRepo = LocalRepository(context)
 
@@ -103,7 +106,7 @@ class CursosViewModel(private val context: Context) : ViewModel() {
     // que tenga detalle descargado, sube las firmas pendientes (si hay) y
     // siempre vuelve a bajar el detalle del curso por si hubo cambios desde
     // la web. No muestra dialogo de resultado, para no interrumpir al profesor.
-    private fun iniciarSincronizacionAutomatica(intervaloMinutos: Long = 3) {
+    private fun iniciarSincronizacionAutomatica(intervaloMinutos: Long = 1) {
         syncAutomaticoJob?.cancel()
         syncAutomaticoJob = viewModelScope.launch {
             while (isActive) {
@@ -136,7 +139,7 @@ class CursosViewModel(private val context: Context) : ViewModel() {
     // internet, la lista de "Mis Cursos" y "Ver ocultos" queda al dia.
     // Se usa al abrir la app y dentro del timer automatico.
     private fun refrescarListaSilenciosamente() {
-        RetrofitInstance.api.getCursos().enqueue(object : Callback<List<Curso>> {
+        RetrofitInstance.api.getCursos(idProfesor).enqueue(object : Callback<List<Curso>> {
             override fun onResponse(call: Call<List<Curso>>, response: Response<List<Curso>>) {
                 if (response.isSuccessful) {
                     val cursosApi = response.body() ?: emptyList()
@@ -164,7 +167,7 @@ class CursosViewModel(private val context: Context) : ViewModel() {
         _cargando.value = true
         _error.value = null
 
-        RetrofitInstance.api.getCursos().enqueue(object : Callback<List<Curso>> {
+        RetrofitInstance.api.getCursos(idProfesor).enqueue(object : Callback<List<Curso>> {
             override fun onResponse(call: Call<List<Curso>>, response: Response<List<Curso>>) {
                 _cargando.value = false
                 if (response.isSuccessful) {
@@ -188,30 +191,45 @@ class CursosViewModel(private val context: Context) : ViewModel() {
     }
 
     // Guarda/actualiza la fila ligera de todos los cursos que reporta el
-    // servidor (preservando visible/tieneDetalle si ya existian), y ademas
-    // limpia de Room los cursos OCULTOS que el servidor ya no reporta en
-    // absoluto (curso eliminado de raiz, no solo un cuatrimestre viejo que
-    // dejo de aparecer temporalmente). Los cursos VISIBLES nunca se borran
-    // aqui, solo se actualiza su metadata.
+    // servidor (preservando visible/tieneDetalle si ya existian), y limpia
+    // de Room cualquier curso (visible u oculto) que el servidor ya no
+    // reporte en absoluto (curso eliminado de raiz en el sistema web).
+    //
+    // Un curso visible solo se borra si NO tiene firmas pendientes de
+    // sincronizar: si las tiene, se conserva para no perder ese trabajo
+    // del profesor, aunque el curso ya no exista del lado del servidor.
     private suspend fun sincronizarListaConServidor(cursosApi: List<Curso>) {
         cursosApi.forEach { curso ->
             localRepo.guardarCursoLigero(curso)
         }
 
         val idsApi = cursosApi.map { it.id }.toSet()
+        var seEliminoAlgunoOculto = false
+
         val ocultosLocales = localRepo.obtenerCursosOcultos()
-        var seEliminoAlguno = false
         ocultosLocales.forEach { entity ->
             if (entity.id !in idsApi) {
                 localRepo.eliminarCurso(entity.id)
-                seEliminoAlguno = true
+                seEliminoAlgunoOculto = true
+            }
+        }
+
+        val visiblesLocales = localRepo.obtenerCursosDescargados()
+        visiblesLocales.forEach { entity ->
+            if (entity.id !in idsApi) {
+                val pendientes = localRepo.contarFirmasPendientesCurso(entity.id)
+                if (pendientes == 0) {
+                    localRepo.eliminarCurso(entity.id)
+                }
+                // Si tiene pendientes, se conserva: se reintentara sincronizar
+                // y el profesor puede verlo para exportar/revisar esas firmas.
             }
         }
 
         // Si el BottomSheet de "Ver ocultos" esta abierto en este momento,
         // se refresca solo para reflejar la limpieza sin que el usuario
         // tenga que cerrarlo y abrirlo de nuevo.
-        if (seEliminoAlguno && _mostrarBottomSheet.value) {
+        if (seEliminoAlgunoOculto && _mostrarBottomSheet.value) {
             cargarCursosOcultos()
         }
     }
@@ -233,7 +251,8 @@ class CursosViewModel(private val context: Context) : ViewModel() {
                 periodoNumero = 0,
                 drive = "",
                 fechaRegistro = "",
-                alumnos = entity.totalAlumnos
+                alumnos = entity.totalAlumnos,
+                claveCurso = entity.claveCurso
             )
         }
         _cursosDescargados.value = localRepo.cursosDescargados()
@@ -309,7 +328,8 @@ class CursosViewModel(private val context: Context) : ViewModel() {
                     periodoNumero = 0,
                     drive = "",
                     fechaRegistro = "",
-                    alumnos = entity.totalAlumnos
+                    alumnos = entity.totalAlumnos,
+                    claveCurso = entity.claveCurso
                 )
             }
             _cargandoCursosOcultos.value = false
@@ -484,6 +504,20 @@ class CursosViewModel(private val context: Context) : ViewModel() {
     private suspend fun sincronizarCursoInterno(cursoId: Int, mostrarMensaje: Boolean) {
         _sincronizando.value = _sincronizando.value + cursoId
 
+        // El backend identifica al curso por claveCurso (string estable),
+        // no por el id numerico interno de la app.
+        val cursoEntity = localRepo.obtenerCursoEntity(cursoId)
+        val claveCurso = cursoEntity?.claveCurso
+
+        if (claveCurso.isNullOrBlank()) {
+            _sincronizando.value = _sincronizando.value - cursoId
+            if (mostrarMensaje) {
+                _mensajeSincronizacion.value =
+                    "Este curso aun no tiene clave de sincronizacion. Actualiza la lista de cursos con internet e intenta de nuevo."
+            }
+            return
+        }
+
         val firmasPendientes = localRepo.obtenerFirmasPendientes()
             .filter { it.cursoId == cursoId }
 
@@ -498,22 +532,29 @@ class CursosViewModel(private val context: Context) : ViewModel() {
                     .groupBy { it.matricula }
                     .map { (matricula, firmas) ->
                         FirmaSincronizar(
-                            id = matricula,
+                            matricula = matricula,
                             token = firmas.first().token,
                             cantidad = firmas.size
                         )
                     }
 
                 val body = SincronizarRequest(
-                    curso = cursoId.toString(),
+                    clave_curso = claveCurso,
                     mes = mes,
                     firmas = firmasPorAlumno
                 )
+
+                android.util.Log.d("SyncDebug", "Enviando: curso=$claveCurso mes=$mes firmas=$firmasPorAlumno")
 
                 try {
                     val result = withContext(Dispatchers.IO) {
                         RetrofitInstance.api.sincronizarFirmas(body).execute()
                     }
+                    android.util.Log.d(
+                        "SyncDebug",
+                        "Respuesta codigo=${result.code()} exitoso=${result.isSuccessful} " +
+                                "body=${result.body()} errorBody=${result.errorBody()?.string()}"
+                    )
                     if (result.isSuccessful && result.body()?.success == true) {
                         firmasDelMes.forEach { firma ->
                             localRepo.marcarFirmaSincronizada(firma.id)
@@ -523,6 +564,7 @@ class CursosViewModel(private val context: Context) : ViewModel() {
                         fallidas += firmasDelMes.size
                     }
                 } catch (e: Exception) {
+                    android.util.Log.e("SyncDebug", "Excepcion al sincronizar: ${e.message}", e)
                     fallidas += firmasDelMes.size
                 }
             }
@@ -577,9 +619,10 @@ class CursosViewModel(private val context: Context) : ViewModel() {
         syncAutomaticoJob?.cancel()
     }
 
-    class Factory(private val context: Context) : ViewModelProvider.Factory {
+    class Factory(private val context: Context, private val idProfesor: Int) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CursosViewModel(context) as T
+            @Suppress("UNCHECKED_CAST")
+            return CursosViewModel(context, idProfesor) as T
         }
     }
 }

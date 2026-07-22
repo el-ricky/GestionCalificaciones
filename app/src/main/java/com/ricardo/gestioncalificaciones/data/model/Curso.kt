@@ -11,5 +11,11 @@ data class Curso(
     val fechaRegistro: String,
     val profesor: String,
     val carrera: String,
-    val alumnos: Int
+    val alumnos: Int,
+    // Identificadores estables para QR y sincronizacion de firmas (ver
+    // informe de cambios): claveCurso ej "231-ECBD97-2026-2-09". El id
+    // numerico sigue usandose SOLO para pedir el detalle del curso
+    // (GET /api/cursos/{id}), no para QR ni para sincronizar.
+    val claveMateria: String = "",
+    val claveCurso: String = ""
 )

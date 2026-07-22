@@ -14,5 +14,7 @@ data class CursoEntity(
     val totalAlumnos: Int = 0,
     val fechaDescarga: Long = System.currentTimeMillis(),
     val visible: Boolean = true,
-    val tieneDetalle: Boolean = false
+    val tieneDetalle: Boolean = false,
+    // Identificador estable usado para QR y sincronizacion de firmas.
+    val claveCurso: String = ""
 )

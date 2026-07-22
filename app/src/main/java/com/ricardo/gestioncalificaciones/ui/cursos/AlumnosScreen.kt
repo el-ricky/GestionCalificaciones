@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ricardo.gestioncalificaciones.data.local.SessionRepository
 import com.ricardo.gestioncalificaciones.data.local.SyncSignal
 import com.ricardo.gestioncalificaciones.data.model.Alumno
 import androidx.compose.material.ExperimentalMaterialApi
@@ -38,10 +40,14 @@ fun AlumnosScreen(
     onBack: () -> Unit,
     onEscanear: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
+    // Mes con el que abre la pantalla (1 por defecto). Se usa para restaurar
+    // el mes que el profesor tenia seleccionado antes de cerrar la app.
+    mesInicial: Int = 1,
     viewModel: AlumnosViewModel = viewModel(
         factory = AlumnosViewModel.Factory(LocalContext.current)
     )
 ) {
+    val context = LocalContext.current
     val alumnos by viewModel.alumnos.collectAsState()
     val cargando by viewModel.cargando.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -54,10 +60,16 @@ fun AlumnosScreen(
 
     LaunchedEffect(cursoId) {
         viewModel.cargarAlumnos(cursoId)
+        if (mesInicial != 1) {
+            viewModel.seleccionarMes(mesInicial)
+        }
     }
 
     LaunchedEffect(mesSeleccionado) {
         viewModel.cargarFirmas(cursoId, mesSeleccionado)
+        // Actualiza el mes guardado como "ultima pantalla" sin necesidad de
+        // navegar (los chips de Mes 1/2/3 no generan una nueva ruta).
+        SessionRepository(context).actualizarMesEnUltimaRuta(mesSeleccionado)
     }
 
     // Escucha la senal global de sincronizacion: cuando el hilo automatico
@@ -104,7 +116,7 @@ fun AlumnosScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
-                    .padding(top = 8.dp, bottom = 4.dp),
+                    .padding(top = 6.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Card(
@@ -113,7 +125,7 @@ fun AlumnosScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(
                             "Periodo: $periodoCodigo",
                             style = MaterialTheme.typography.bodySmall
@@ -142,7 +154,7 @@ fun AlumnosScreen(
                         )
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.Start
                         ) {
                             Text(
@@ -165,19 +177,20 @@ fun AlumnosScreen(
 
             // Selector de mes: el mes activo resalta con color solido para
             // que sea evidente de un vistazo cual mes se esta viendo.
+            // Chips compactos (SizeSmall) para ahorrar espacio vertical.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(1, 2, 3).forEach { mes ->
                     val seleccionado = mesSeleccionado == mes
                     FilterChip(
                         selected = seleccionado,
                         onClick = { viewModel.seleccionarMes(mes) },
-                        label = { Text("Mes $mes") },
-                        modifier = Modifier.weight(1f),
+                        label = { Text("Mes $mes", fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f).height(32.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -193,16 +206,20 @@ fun AlumnosScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+
             Button(
                 onClick = { onEscanear(mesSeleccionado) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .height(40.dp),
+                contentPadding = PaddingValues(vertical = 0.dp)
             ) {
-                Text("Escanear QR — Mes $mesSeleccionado")
+                Text("Escanear QR — Mes $mesSeleccionado", fontSize = 13.sp)
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             val pullRefreshState = rememberPullRefreshState(
                 refreshing = cargando,
@@ -241,8 +258,54 @@ fun AlumnosScreen(
                         }
                     }
                     else -> {
-                        val alumnosPorGrupo = alumnos.groupBy { it.grupo }
+                        // Grupos disponibles en este curso, ordenados (A, B, C...).
+                        val gruposDisponibles = remember(alumnos) {
+                            alumnos.map { it.grupo }.distinct().sorted()
+                        }
+                        // Sin opcion "Todos": siempre hay un grupo seleccionado,
+                        // por defecto el primero de la lista (ej. "A").
+                        var grupoFiltrado by remember { mutableStateOf<String?>(null) }
+
+                        // Si el grupo filtrado ya no existe en la lista actual, o
+                        // aun no se ha elegido ninguno, se selecciona el primero
+                        // disponible por defecto.
+                        LaunchedEffect(gruposDisponibles) {
+                            if (grupoFiltrado == null || grupoFiltrado !in gruposDisponibles) {
+                                grupoFiltrado = gruposDisponibles.firstOrNull()
+                            }
+                        }
+
+                        val alumnosFiltrados = if (grupoFiltrado == null) {
+                            emptyList()
+                        } else {
+                            alumnos.filter { it.grupo == grupoFiltrado }
+                        }
+                        val alumnosPorGrupo = alumnosFiltrados.groupBy { it.grupo }
+
                         Column(modifier = Modifier.fillMaxSize()) {
+                            // Filtro de grupos: un chip por cada grupo que exista
+                            // en este curso (sin opcion "Todos"). Fila con scroll
+                            // horizontal para que quepan aunque haya muchos grupos.
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(gruposDisponibles) { grupo ->
+                                    FilterChip(
+                                        selected = grupoFiltrado == grupo,
+                                        onClick = { grupoFiltrado = grupo },
+                                        label = { Text("Grupo $grupo", fontSize = 12.sp) },
+                                        modifier = Modifier.height(32.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    )
+                                }
+                            }
+
                             // Header de columnas: fijo siempre arriba, fuera de la
                             // lista, no se mueve nunca con el scroll.
                             Row(
@@ -263,21 +326,23 @@ fun AlumnosScreen(
 
                             LazyColumn(modifier = Modifier.weight(1f)) {
                                 alumnosPorGrupo.forEach { (grupo, lista) ->
-                                    // stickyHeader: el titulo "Grupo X" se queda
-                                    // pegado justo debajo del header de columnas
-                                    // mientras se hace scroll dentro de ese grupo,
-                                    // y cambia solo al siguiente grupo (A, B, C...).
-                                    stickyHeader {
-                                        Text(
-                                            text = "Grupo $grupo",
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(MaterialTheme.colorScheme.secondaryContainer)
-                                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
+                                    // El encabezado "Grupo X" solo se muestra en
+                                    // "Todos": si ya se filtro un grupo especifico,
+                                    // el chip de arriba ya indica cual es, y este
+                                    // encabezado seria redundante.
+                                    if (grupoFiltrado == null) {
+                                        stickyHeader {
+                                            Text(
+                                                text = "Grupo $grupo",
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
                                     }
                                     items(lista) { alumno ->
                                         AlumnoItem(

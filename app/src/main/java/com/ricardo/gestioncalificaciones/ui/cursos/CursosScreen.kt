@@ -23,10 +23,11 @@ import androidx.compose.material.pullrefresh.rememberPullRefreshState
 @OptIn(ExperimentalMaterialApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CursosScreen(
+    idProfesor: Int,
     modifier: Modifier = Modifier,
     onCursoClick: (Int, String, String, Int, String, String, Int) -> Unit = { _, _, _, _, _, _, _ -> },
     viewModel: CursosViewModel = viewModel(
-        factory = CursosViewModel.Factory(LocalContext.current)
+        factory = CursosViewModel.Factory(LocalContext.current, idProfesor)
     )
 ) {
     val cursos by viewModel.cursos.collectAsState()

@@ -29,7 +29,8 @@ class LocalRepository(context: Context) {
                 totalAlumnos = curso.alumnos,
                 fechaDescarga = previo?.fechaDescarga ?: System.currentTimeMillis(),
                 visible = previo?.visible ?: false,
-                tieneDetalle = previo?.tieneDetalle ?: false
+                tieneDetalle = previo?.tieneDetalle ?: false,
+                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" }
             )
         )
     }
@@ -37,6 +38,7 @@ class LocalRepository(context: Context) {
     // Guarda el curso completo y lo marca con detalle descargado y visible.
     // Se usa cuando se descarga por primera vez o se "muestra" un curso oculto.
     suspend fun guardarCurso(curso: Curso) {
+        val previo = dao.obtenerCurso(curso.id)
         dao.insertarCurso(
             CursoEntity(
                 id = curso.id,
@@ -48,9 +50,16 @@ class LocalRepository(context: Context) {
                 totalAlumnos = curso.alumnos,
                 fechaDescarga = System.currentTimeMillis(),
                 visible = true,
-                tieneDetalle = true
+                tieneDetalle = true,
+                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" }
             )
         )
+    }
+
+    // Devuelve la entidad completa (incluye claveCurso), usada al validar
+    // QR y al armar la sincronizacion de firmas.
+    suspend fun obtenerCursoEntity(cursoId: Int): CursoEntity? {
+        return dao.obtenerCurso(cursoId)
     }
 
     suspend fun obtenerCursosDescargados(): List<CursoEntity> {

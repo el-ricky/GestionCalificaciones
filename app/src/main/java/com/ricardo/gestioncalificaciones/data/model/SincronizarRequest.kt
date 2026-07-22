@@ -1,13 +1,13 @@
 package com.ricardo.gestioncalificaciones.data.model
 
 data class SincronizarRequest(
-    val curso: String,
+    val clave_curso: String,
     val mes: Int,
     val firmas: List<FirmaSincronizar>
 )
 
 data class FirmaSincronizar(
-    val id: String,
+    val matricula: String,
     val token: String,
     val cantidad: Int
 )
