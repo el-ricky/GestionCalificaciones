@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ricardo.gestioncalificaciones.data.local.LocalRepository
 import com.ricardo.gestioncalificaciones.data.model.FirmaResponse
+import com.ricardo.gestioncalificaciones.data.sync.SyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -112,6 +113,10 @@ class ScannerViewModel(private val context: Context) : ViewModel() {
                     profesor = profesor,
                     mes = alumnoConfirmacion.mes
                 )
+                // No espera a que la app siga abierta ni al timer de 1
+                // minuto: dispara de inmediato un intento de sincronizacion
+                // en segundo plano apenas haya internet.
+                SyncScheduler.sincronizarAhora(context)
                 val firmasPendientes = localRepo.contarFirmasPendientes(
                     matricula = it.matricula,
                     cursoId = alumnoConfirmacion.cursoId,

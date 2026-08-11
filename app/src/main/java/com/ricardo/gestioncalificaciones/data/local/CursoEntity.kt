@@ -16,5 +16,9 @@ data class CursoEntity(
     val visible: Boolean = true,
     val tieneDetalle: Boolean = false,
     // Identificador estable usado para QR y sincronizacion de firmas.
-    val claveCurso: String = ""
+    val claveCurso: String = "",
+    // Ultimo grupo (A, B, C...) que el profesor tenia filtrado en Alumnos
+    // para este curso. Vacio = todavia no ha elegido ninguno (se usa el
+    // primero disponible por defecto).
+    val ultimoGrupoSeleccionado: String = ""
 )

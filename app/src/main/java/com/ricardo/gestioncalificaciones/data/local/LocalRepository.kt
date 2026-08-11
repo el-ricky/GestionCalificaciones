@@ -3,6 +3,7 @@ package com.ricardo.gestioncalificaciones.data.local
 import android.content.Context
 import com.ricardo.gestioncalificaciones.data.model.Alumno
 import com.ricardo.gestioncalificaciones.data.model.Curso
+import kotlinx.coroutines.flow.Flow
 
 class LocalRepository(context: Context) {
 
@@ -30,7 +31,8 @@ class LocalRepository(context: Context) {
                 fechaDescarga = previo?.fechaDescarga ?: System.currentTimeMillis(),
                 visible = previo?.visible ?: false,
                 tieneDetalle = previo?.tieneDetalle ?: false,
-                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" }
+                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" },
+                ultimoGrupoSeleccionado = previo?.ultimoGrupoSeleccionado ?: ""
             )
         )
     }
@@ -51,7 +53,8 @@ class LocalRepository(context: Context) {
                 fechaDescarga = System.currentTimeMillis(),
                 visible = true,
                 tieneDetalle = true,
-                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" }
+                claveCurso = curso.claveCurso.ifBlank { previo?.claveCurso ?: "" },
+                ultimoGrupoSeleccionado = previo?.ultimoGrupoSeleccionado ?: ""
             )
         )
     }
@@ -77,9 +80,20 @@ class LocalRepository(context: Context) {
             .toSet()
     }
 
+    // Borra el curso por completo: fila ligera, alumnos, firmas pendientes
+    // de sincronizar y maximos por grupo. Se usa cuando el curso ya no
+    // existe del lado del servidor (fue eliminado desde la web), caso en el
+    // que no tiene sentido conservar firmas pendientes que nunca se van a
+    // poder sincronizar contra un curso que ya no existe.
     suspend fun eliminarCurso(cursoId: Int) {
         dao.eliminarCurso(cursoId)
         dao.eliminarAlumnos(cursoId)
+        dao.eliminarFirmasCurso(cursoId)
+        dao.eliminarMaximosGrupo(cursoId)
+    }
+
+    suspend fun guardarUltimoGrupoSeleccionado(cursoId: Int, grupo: String) {
+        dao.actualizarUltimoGrupoSeleccionado(cursoId, grupo)
     }
 
     // Oculta un curso: borra su detalle pesado (alumnos, firmas) de Room,
@@ -231,5 +245,31 @@ class LocalRepository(context: Context) {
 
     suspend fun contarFirmasPendientesCurso(cursoId: Int): Int {
         return dao.contarFirmasPendientesCurso(cursoId)
+    }
+
+    // ── Sesion del profesor ────────────────────────────────
+
+    suspend fun guardarProfesorSesion(profesor: ProfesorEntity) {
+        dao.guardarProfesorSesion(profesor)
+    }
+
+    suspend fun obtenerProfesorSesion(): ProfesorEntity? {
+        return dao.obtenerProfesorSesion()
+    }
+
+    fun observarProfesorSesion(): Flow<ProfesorEntity?> {
+        return dao.observarProfesorSesion()
+    }
+
+    suspend fun marcarProfesorInactivo(id: Int) {
+        dao.actualizarActivoProfesorSesion(id, false)
+    }
+
+    suspend fun actualizarUltimaVerificacionProfesor(id: Int, timestamp: Long) {
+        dao.actualizarUltimaVerificacionProfesorSesion(id, timestamp)
+    }
+
+    suspend fun borrarProfesorSesion() {
+        dao.borrarProfesorSesion()
     }
 }

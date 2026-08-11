@@ -8,9 +8,9 @@ import com.ricardo.gestioncalificaciones.data.local.LocalRepository
 import com.ricardo.gestioncalificaciones.data.local.SyncSignal
 import com.ricardo.gestioncalificaciones.data.model.Curso
 import com.ricardo.gestioncalificaciones.data.model.CursoDetalle
-import com.ricardo.gestioncalificaciones.data.model.FirmaSincronizar
-import com.ricardo.gestioncalificaciones.data.model.SincronizarRequest
 import com.ricardo.gestioncalificaciones.data.network.RetrofitInstance
+import com.ricardo.gestioncalificaciones.data.sync.FirmaSyncRepository
+import com.ricardo.gestioncalificaciones.data.sync.SesionValidador
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +29,8 @@ class CursosViewModel(
 ) : ViewModel() {
 
     private val localRepo = LocalRepository(context)
+    private val firmaSyncRepo = FirmaSyncRepository(context)
+    private val sesionValidador = SesionValidador(context)
 
     private val _cursos = MutableStateFlow<List<Curso>>(emptyList())
     val cursos: StateFlow<List<Curso>> = _cursos
@@ -118,6 +120,14 @@ class CursosViewModel(
 
     private suspend fun ejecutarSincronizacionAutomatica() {
         _sincronizandoAutomatico.value = true
+
+        // Se revisa aqui (y no solo en el worker de segundo plano, que como
+        // maximo corre cada 15 minutos por limite del sistema) para que,
+        // con la app abierta, una cuenta desactivada o una contraseña
+        // cambiada se detecte en cuestion de minutos y no hasta que el
+        // profesor cierre y reabra la app.
+        sesionValidador.verificar()
+
         val cursosAVerificar = _cursosDescargados.value
         cursosAVerificar.forEach { cursoId ->
             // Evita chocar con una sincronizacion manual del mismo curso
@@ -195,9 +205,10 @@ class CursosViewModel(
     // de Room cualquier curso (visible u oculto) que el servidor ya no
     // reporte en absoluto (curso eliminado de raiz en el sistema web).
     //
-    // Un curso visible solo se borra si NO tiene firmas pendientes de
-    // sincronizar: si las tiene, se conserva para no perder ese trabajo
-    // del profesor, aunque el curso ya no exista del lado del servidor.
+    // Un curso eliminado en la web se borra siempre, aunque tenga firmas
+    // pendientes de sincronizar: si ya no existe del lado del servidor,
+    // esas firmas nunca se van a poder subir, asi que no tiene sentido
+    // conservarlas ni conservar el curso.
     private suspend fun sincronizarListaConServidor(cursosApi: List<Curso>) {
         cursosApi.forEach { curso ->
             localRepo.guardarCursoLigero(curso)
@@ -217,12 +228,7 @@ class CursosViewModel(
         val visiblesLocales = localRepo.obtenerCursosDescargados()
         visiblesLocales.forEach { entity ->
             if (entity.id !in idsApi) {
-                val pendientes = localRepo.contarFirmasPendientesCurso(entity.id)
-                if (pendientes == 0) {
-                    localRepo.eliminarCurso(entity.id)
-                }
-                // Si tiene pendientes, se conserva: se reintentara sincronizar
-                // y el profesor puede verlo para exportar/revisar esas firmas.
+                localRepo.eliminarCurso(entity.id)
             }
         }
 
@@ -518,57 +524,15 @@ class CursosViewModel(
             return
         }
 
-        val firmasPendientes = localRepo.obtenerFirmasPendientes()
-            .filter { it.cursoId == cursoId }
+        val huboFirmasPendientes = localRepo.obtenerFirmasPendientes().any { it.cursoId == cursoId }
 
-        var exitosas = 0
-        var fallidas = 0
-
-        if (firmasPendientes.isNotEmpty()) {
-            val firmasPorMes = firmasPendientes.groupBy { it.mes }
-
-            firmasPorMes.forEach { (mes, firmasDelMes) ->
-                val firmasPorAlumno = firmasDelMes
-                    .groupBy { it.matricula }
-                    .map { (matricula, firmas) ->
-                        FirmaSincronizar(
-                            matricula = matricula,
-                            token = firmas.first().token,
-                            cantidad = firmas.size
-                        )
-                    }
-
-                val body = SincronizarRequest(
-                    clave_curso = claveCurso,
-                    mes = mes,
-                    firmas = firmasPorAlumno
-                )
-
-                android.util.Log.d("SyncDebug", "Enviando: curso=$claveCurso mes=$mes firmas=$firmasPorAlumno")
-
-                try {
-                    val result = withContext(Dispatchers.IO) {
-                        RetrofitInstance.api.sincronizarFirmas(body).execute()
-                    }
-                    android.util.Log.d(
-                        "SyncDebug",
-                        "Respuesta codigo=${result.code()} exitoso=${result.isSuccessful} " +
-                                "body=${result.body()} errorBody=${result.errorBody()?.string()}"
-                    )
-                    if (result.isSuccessful && result.body()?.success == true) {
-                        firmasDelMes.forEach { firma ->
-                            localRepo.marcarFirmaSincronizada(firma.id)
-                        }
-                        exitosas += firmasDelMes.size
-                    } else {
-                        fallidas += firmasDelMes.size
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("SyncDebug", "Excepcion al sincronizar: ${e.message}", e)
-                    fallidas += firmasDelMes.size
-                }
-            }
-        }
+        // La subida en si (armar el request con los uuid de cada firma,
+        // mandarlo, marcar como sincronizadas las que el servidor confirmo)
+        // vive en FirmaSyncRepository: es el mismo codigo que usa el
+        // SyncWorker en segundo plano, para no mantenerlo duplicado.
+        val resultadoSubida = firmaSyncRepo.subirFirmasPendientes(cursoId)
+        val exitosas = resultadoSubida.exitosas
+        val fallidas = resultadoSubida.fallidas
 
         // Siempre se intenta bajar el detalle actualizado del curso, incluso
         // si no habia nada pendiente que subir: puede haber cambios hechos
@@ -603,7 +567,7 @@ class CursosViewModel(
 
         if (mostrarMensaje) {
             _mensajeSincronizacion.value = when {
-                firmasPendientes.isEmpty() -> "No hay firmas pendientes"
+                !huboFirmasPendientes -> "No hay firmas pendientes"
                 else -> "$exitosas firmas sincronizadas" +
                         if (fallidas > 0) ", $fallidas fallidas" else ""
             }

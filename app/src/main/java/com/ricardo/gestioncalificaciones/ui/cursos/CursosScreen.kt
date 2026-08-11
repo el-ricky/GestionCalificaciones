@@ -26,10 +26,12 @@ fun CursosScreen(
     idProfesor: Int,
     modifier: Modifier = Modifier,
     onCursoClick: (Int, String, String, Int, String, String, Int) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCerrarSesion: () -> Unit = {},
     viewModel: CursosViewModel = viewModel(
         factory = CursosViewModel.Factory(LocalContext.current, idProfesor)
     )
 ) {
+    var mostrarConfirmacionCerrarSesion by remember { mutableStateOf(false) }
     val cursos by viewModel.cursos.collectAsState()
     val cargando by viewModel.cargando.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -63,6 +65,27 @@ fun CursosScreen(
             confirmButton = {
                 TextButton(onClick = { viewModel.limpiarMensajeSincronizacion() }) {
                     Text("OK")
+                }
+            }
+        )
+    }
+
+    if (mostrarConfirmacionCerrarSesion) {
+        AlertDialog(
+            onDismissRequest = { mostrarConfirmacionCerrarSesion = false },
+            title = { Text("Cerrar sesión") },
+            text = { Text("¿Seguro que quieres cerrar sesión? La próxima vez tendrás que iniciar sesión con tu usuario y contraseña en vez de con huella.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    mostrarConfirmacionCerrarSesion = false
+                    onCerrarSesion()
+                }) {
+                    Text("Cerrar sesión")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarConfirmacionCerrarSesion = false }) {
+                    Text("Cancelar")
                 }
             }
         )
@@ -189,8 +212,34 @@ fun CursosScreen(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
-            OutlinedButton(onClick = { viewModel.abrirBottomSheet() }) {
-                Text("Ver ocultos", fontSize = 12.sp)
+
+            var menuOpcionesAbierto by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpcionesAbierto = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Mas opciones"
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpcionesAbierto,
+                    onDismissRequest = { menuOpcionesAbierto = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Ver ocultos") },
+                        onClick = {
+                            menuOpcionesAbierto = false
+                            viewModel.abrirBottomSheet()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Cerrar sesión") },
+                        onClick = {
+                            menuOpcionesAbierto = false
+                            mostrarConfirmacionCerrarSesion = true
+                        }
+                    )
+                }
             }
         }
 

@@ -1,5 +1,6 @@
 package com.ricardo.gestioncalificaciones.ui.login
 
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -29,6 +30,7 @@ fun BiometricLockScreen(
 
     var mensajeError by remember { mutableStateOf<String?>(null) }
     var mostrandoPrompt by remember { mutableStateOf(false) }
+    var promptActivo by remember { mutableStateOf<BiometricPrompt?>(null) }
 
     fun intentarAutenticar() {
         if (activity == null) return
@@ -43,7 +45,7 @@ fun BiometricLockScreen(
             return
         }
 
-        BiometricHelper.autenticar(
+        promptActivo = BiometricHelper.autenticar(
             activity = activity,
             onExito = {
                 mostrandoPrompt = false
@@ -62,6 +64,17 @@ fun BiometricLockScreen(
     // Se lanza automaticamente al entrar a esta pantalla.
     LaunchedEffect(Unit) {
         intentarAutenticar()
+    }
+
+    // Si esta pantalla deja de mostrarse (por ejemplo, la sesion se
+    // invalido en segundo plano mientras el dialogo de huella seguia
+    // abierto y AppNavigation ya cambio a LoginScreen), se cancela el
+    // dialogo nativo: sin esto, el dialogo del sistema se queda abierto y
+    // sigue interactivo aunque la pantalla de Compose ya haya cambiado.
+    DisposableEffect(Unit) {
+        onDispose {
+            promptActivo?.cancelAuthentication()
+        }
     }
 
     Box(

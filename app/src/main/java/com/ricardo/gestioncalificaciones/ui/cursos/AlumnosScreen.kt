@@ -39,6 +39,7 @@ fun AlumnosScreen(
     carrera: String,
     onBack: () -> Unit,
     onEscanear: (Int) -> Unit = {},
+    onCursoEliminado: () -> Unit = onBack,
     modifier: Modifier = Modifier,
     // Mes con el que abre la pantalla (1 por defecto). Se usa para restaurar
     // el mes que el profesor tenia seleccionado antes de cerrar la app.
@@ -57,6 +58,8 @@ fun AlumnosScreen(
     val firmasExcelPorAlumno by viewModel.firmasExcelPorAlumno.collectAsState()
     val firmasMovilPorAlumno by viewModel.firmasMovilPorAlumno.collectAsState()
     val maximosPorGrupo by viewModel.maximosPorGrupo.collectAsState()
+    val cursoEliminado by viewModel.cursoEliminado.collectAsState()
+    val grupoSeleccionado by viewModel.grupoSeleccionado.collectAsState()
 
     LaunchedEffect(cursoId) {
         viewModel.cargarAlumnos(cursoId)
@@ -84,6 +87,22 @@ fun AlumnosScreen(
                 viewModel.recargarDesdeRoom(cursoId, mesSeleccionado)
             }
         }
+    }
+
+    // El curso fue eliminado desde la plataforma web: avisar y regresar a
+    // Mis Cursos, en vez de seguir mostrando datos de un curso que ya no
+    // existe.
+    if (cursoEliminado) {
+        AlertDialog(
+            onDismissRequest = onCursoEliminado,
+            title = { Text("Curso no disponible") },
+            text = { Text("Este curso ya no existe: fue eliminado desde la plataforma web.") },
+            confirmButton = {
+                TextButton(onClick = onCursoEliminado) {
+                    Text("OK")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -262,23 +281,21 @@ fun AlumnosScreen(
                         val gruposDisponibles = remember(alumnos) {
                             alumnos.map { it.grupo }.distinct().sorted()
                         }
-                        // Sin opcion "Todos": siempre hay un grupo seleccionado,
-                        // por defecto el primero de la lista (ej. "A").
-                        var grupoFiltrado by remember { mutableStateOf<String?>(null) }
 
-                        // Si el grupo filtrado ya no existe en la lista actual, o
-                        // aun no se ha elegido ninguno, se selecciona el primero
-                        // disponible por defecto.
-                        LaunchedEffect(gruposDisponibles) {
-                            if (grupoFiltrado == null || grupoFiltrado !in gruposDisponibles) {
-                                grupoFiltrado = gruposDisponibles.firstOrNull()
+                        // Sin opcion "Todos": siempre hay un grupo seleccionado.
+                        // Si el grupo persistido (Room) ya no existe en la lista
+                        // actual, o aun no se ha elegido ninguno, se selecciona
+                        // el primero disponible por defecto.
+                        LaunchedEffect(gruposDisponibles, grupoSeleccionado) {
+                            if (grupoSeleccionado == null || grupoSeleccionado !in gruposDisponibles) {
+                                gruposDisponibles.firstOrNull()?.let { viewModel.seleccionarGrupo(it) }
                             }
                         }
 
-                        val alumnosFiltrados = if (grupoFiltrado == null) {
+                        val alumnosFiltrados = if (grupoSeleccionado == null) {
                             emptyList()
                         } else {
-                            alumnos.filter { it.grupo == grupoFiltrado }
+                            alumnos.filter { it.grupo == grupoSeleccionado }
                         }
                         val alumnosPorGrupo = alumnosFiltrados.groupBy { it.grupo }
 
@@ -294,8 +311,8 @@ fun AlumnosScreen(
                             ) {
                                 items(gruposDisponibles) { grupo ->
                                     FilterChip(
-                                        selected = grupoFiltrado == grupo,
-                                        onClick = { grupoFiltrado = grupo },
+                                        selected = grupoSeleccionado == grupo,
+                                        onClick = { viewModel.seleccionarGrupo(grupo) },
                                         label = { Text("Grupo $grupo", fontSize = 12.sp) },
                                         modifier = Modifier.height(32.dp),
                                         colors = FilterChipDefaults.filterChipColors(
@@ -330,7 +347,7 @@ fun AlumnosScreen(
                                     // "Todos": si ya se filtro un grupo especifico,
                                     // el chip de arriba ya indica cual es, y este
                                     // encabezado seria redundante.
-                                    if (grupoFiltrado == null) {
+                                    if (grupoSeleccionado == null) {
                                         stickyHeader {
                                             Text(
                                                 text = "Grupo $grupo",

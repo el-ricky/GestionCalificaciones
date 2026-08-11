@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.ricardo.gestioncalificaciones.data.sync.SyncScheduler
 import com.ricardo.gestioncalificaciones.navigation.AppNavigation
 import com.ricardo.gestioncalificaciones.ui.theme.GestionCalificacionesTheme
 
@@ -44,6 +45,13 @@ class MainActivity : FragmentActivity() {
         permisoCamaraConcedido.value = ContextCompat.checkSelfPermission(
             this, Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
+
+        // Programa el respaldo en segundo plano: si por lo que sea el
+        // sync inmediato de despues de escanear no se pudo completar (sin
+        // internet en ese momento, app cerrada de golpe, etc.), esto
+        // garantiza que como maximo cada 15 minutos (minimo que permite
+        // Android para trabajos periodicos) se reintenta solo.
+        SyncScheduler.programarPeriodico(this)
 
         enableEdgeToEdge()
         setContent {

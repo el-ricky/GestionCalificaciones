@@ -1,9 +1,29 @@
 package com.ricardo.gestioncalificaciones.data.local
 
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AppDao {
+
+    // ── Sesion del profesor ────────────────────────────────
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarProfesorSesion(profesor: ProfesorEntity)
+
+    @Query("SELECT * FROM profesor_sesion LIMIT 1")
+    suspend fun obtenerProfesorSesion(): ProfesorEntity?
+
+    @Query("SELECT * FROM profesor_sesion LIMIT 1")
+    fun observarProfesorSesion(): Flow<ProfesorEntity?>
+
+    @Query("UPDATE profesor_sesion SET activo = :activo WHERE id = :id")
+    suspend fun actualizarActivoProfesorSesion(id: Int, activo: Boolean)
+
+    @Query("UPDATE profesor_sesion SET ultimaVerificacion = :timestamp WHERE id = :id")
+    suspend fun actualizarUltimaVerificacionProfesorSesion(id: Int, timestamp: Long)
+
+    @Query("DELETE FROM profesor_sesion")
+    suspend fun borrarProfesorSesion()
 
     // ── Cursos ──────────────────────────────────────────
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -29,6 +49,9 @@ interface AppDao {
 
     @Query("UPDATE cursos SET tieneDetalle = :tieneDetalle WHERE id = :cursoId")
     suspend fun actualizarTieneDetalle(cursoId: Int, tieneDetalle: Boolean)
+
+    @Query("UPDATE cursos SET ultimoGrupoSeleccionado = :grupo WHERE id = :cursoId")
+    suspend fun actualizarUltimoGrupoSeleccionado(cursoId: Int, grupo: String)
 
     // ── Alumnos ──────────────────────────────────────────
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -86,6 +109,9 @@ interface AppDao {
     @Query("SELECT * FROM maximos_grupo WHERE cursoId = :cursoId AND mes = :mes")
     suspend fun obtenerMaximosGrupo(cursoId: Int, mes: Int): List<MaximoGrupoEntity>
 
+    @Query("DELETE FROM maximos_grupo WHERE cursoId = :cursoId")
+    suspend fun eliminarMaximosGrupo(cursoId: Int)
+
     // ── Firmas locales ───────────────────────────────────
     @Insert
     suspend fun insertarFirma(firma: FirmaLocalEntity)
@@ -104,5 +130,8 @@ interface AppDao {
 
     @Query("SELECT COUNT(*) FROM firmas_locales WHERE cursoId = :cursoId AND sincronizada = 0")
     suspend fun contarFirmasPendientesCurso(cursoId: Int): Int
+
+    @Query("DELETE FROM firmas_locales WHERE cursoId = :cursoId")
+    suspend fun eliminarFirmasCurso(cursoId: Int)
 
 }

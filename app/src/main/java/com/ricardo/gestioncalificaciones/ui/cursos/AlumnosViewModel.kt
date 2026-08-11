@@ -1,12 +1,16 @@
 package com.ricardo.gestioncalificaciones.ui.cursos
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ricardo.gestioncalificaciones.data.local.AlumnoEntity
 import com.ricardo.gestioncalificaciones.data.local.LocalRepository
+import com.ricardo.gestioncalificaciones.data.local.SessionRepository
 import com.ricardo.gestioncalificaciones.data.model.Alumno
+import com.ricardo.gestioncalificaciones.data.model.Curso
 import com.ricardo.gestioncalificaciones.data.model.CursoDetalle
 import com.ricardo.gestioncalificaciones.data.model.FirmasResponse
 import com.ricardo.gestioncalificaciones.data.network.RetrofitInstance
@@ -20,9 +24,16 @@ import retrofit2.Response
 class AlumnosViewModel(private val context: Context) : ViewModel() {
 
     private val localRepo = LocalRepository(context)
+    private val sessionRepo = SessionRepository(context)
 
     private val _alumnos = MutableStateFlow<List<Alumno>>(emptyList())
     val alumnos: StateFlow<List<Alumno>> = _alumnos
+
+    // Se pone en true cuando se detecta que este curso ya no existe del
+    // lado del servidor (fue eliminado desde la plataforma web). La
+    // pantalla debe mostrar un aviso y regresar a Mis Cursos.
+    private val _cursoEliminado = MutableStateFlow(false)
+    val cursoEliminado: StateFlow<Boolean> = _cursoEliminado
 
     private val _cargando = MutableStateFlow(false)
     val cargando: StateFlow<Boolean> = _cargando
@@ -32,6 +43,13 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
 
     private val _mesSeleccionado = MutableStateFlow(1)
     val mesSeleccionado: StateFlow<Int> = _mesSeleccionado
+
+    // Ultimo grupo (A, B, C...) que el profesor tenia filtrado en esta
+    // pantalla, persistido en Room por curso. Null = todavia no se cargo o
+    // el profesor nunca ha elegido uno (la pantalla usa el primero
+    // disponible por defecto en ese caso).
+    private val _grupoSeleccionado = MutableStateFlow<String?>(null)
+    val grupoSeleccionado: StateFlow<String?> = _grupoSeleccionado
 
     // #F - firmas locales pendientes
     private val _firmasPorAlumno = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -57,11 +75,28 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
 
     private var cursoIdActual: Int = 0
 
+    // Para reintentar verificarCursoVigente() en cuanto vuelva la conexion,
+    // sin necesidad de que el profesor navegue o haga pull-to-refresh.
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     fun seleccionarMes(mes: Int) {
         _mesSeleccionado.value = mes
         viewModelScope.launch {
             cargarFirmasLocales(cursoIdActual, mes)
             cargarTotalFirmas(cursoIdActual, mes)
+        }
+    }
+
+    // Se llama cuando el profesor elige un chip de grupo distinto: actualiza
+    // la pantalla y lo persiste en Room para que sobreviva a cerrar/reabrir
+    // la app, sin importar si se llego aqui por navegacion normal o por la
+    // reconstruccion desde una ruta de Scanner guardada.
+    fun seleccionarGrupo(grupo: String) {
+        _grupoSeleccionado.value = grupo
+        viewModelScope.launch {
+            localRepo.guardarUltimoGrupoSeleccionado(cursoIdActual, grupo)
         }
     }
 
@@ -71,6 +106,11 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
         _error.value = null
 
         viewModelScope.launch {
+            // Restaura el grupo que el profesor tenia filtrado la ultima
+            // vez para este curso (vacio = nunca eligio uno).
+            val grupoGuardado = localRepo.obtenerCursoEntity(cursoId)?.ultimoGrupoSeleccionado
+            _grupoSeleccionado.value = grupoGuardado?.takeIf { it.isNotBlank() }
+
             // Cargar desde local primero
             val alumnosLocales = localRepo.obtenerAlumnos(cursoId)
             if (alumnosLocales.isNotEmpty()) {
@@ -85,6 +125,56 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
 
             // Refrescar silenciosamente desde el servidor
             refrescarDesdeServidor(cursoId)
+            // Verificar que el curso siga existiendo (pudo ser eliminado
+            // desde la web mientras la app estaba cerrada o en background).
+            // Si no hay internet en este momento no pasa nada: el
+            // NetworkCallback de abajo se encarga de reintentar en cuanto
+            // vuelva la conexion, sin bloquear ni molestar al profesor.
+            verificarCursoVigente(cursoId)
+            registrarReintentoConectividad(cursoId)
+        }
+    }
+
+    // Se queda escuchando cambios de conectividad mientras esta pantalla
+    // este abierta: si el profesor entro sin internet (o lo perdio en el
+    // camino), en cuanto la conexion vuelva se reintenta automaticamente
+    // verificarCursoVigente(), sin que el profesor tenga que hacer nada.
+    // Solo se registra una vez por instancia del ViewModel.
+    private fun registrarReintentoConectividad(cursoId: Int) {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                verificarCursoVigente(cursoId)
+            }
+        }
+        networkCallback = callback
+        connectivityManager.registerDefaultNetworkCallback(callback)
+    }
+
+    // Confirma contra el servidor que este curso sigue existiendo para el
+    // profesor. Usa el mismo endpoint de lista que ya usa Mis Cursos para
+    // detectar cursos eliminados, porque no hay un endpoint de "existe/no
+    // existe" por id suelto. Si no hay internet o la llamada falla, no se
+    // asume nada (offline-first): se mantienen los datos locales tal cual.
+    private fun verificarCursoVigente(cursoId: Int) {
+        viewModelScope.launch {
+            val idProfesor = sessionRepo.obtenerProfesorIdActual() ?: return@launch
+            RetrofitInstance.api.getCursos(idProfesor).enqueue(object : Callback<List<Curso>> {
+                override fun onResponse(call: Call<List<Curso>>, response: Response<List<Curso>>) {
+                    if (!response.isSuccessful) return
+                    val cursosApi = response.body() ?: return
+                    val sigueExistiendo = cursosApi.any { it.id == cursoId }
+                    if (!sigueExistiendo) {
+                        viewModelScope.launch {
+                            localRepo.eliminarCurso(cursoId)
+                            _cursoEliminado.value = true
+                        }
+                    }
+                }
+                override fun onFailure(call: Call<List<Curso>>, t: Throwable) {
+                    // Sin internet: no se puede confirmar nada, se deja como esta.
+                }
+            })
         }
     }
 
@@ -305,6 +395,11 @@ class AlumnosViewModel(private val context: Context) : ViewModel() {
                     // Sin internet, mantener datos locales
                 }
             })
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) }
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {

@@ -6,6 +6,8 @@ import com.ricardo.gestioncalificaciones.data.model.FirmaRequest
 import com.ricardo.gestioncalificaciones.data.model.FirmaResponse
 import com.ricardo.gestioncalificaciones.data.model.LoginRequest
 import com.ricardo.gestioncalificaciones.data.model.LoginResponse
+import com.ricardo.gestioncalificaciones.data.model.ValidarSesionRequest
+import com.ricardo.gestioncalificaciones.data.model.ValidarSesionResponse
 import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -22,6 +24,18 @@ interface ApiService {
 
     @POST("api/auth/profesores/login")
     fun login(@Body body: LoginRequest): Call<LoginResponse>
+
+    // Confirma que la sesion (token) del profesor logueado en este celular
+    // siga siendo valida: cuenta activa y password sin cambiar desde el
+    // login. Se usa en segundo plano, no en el flujo normal de uso.
+    @POST("api/auth/profesores/validar")
+    fun validarSesion(@Body body: ValidarSesionRequest): Call<ValidarSesionResponse>
+
+    // Avisa al servidor que este token ya no se va a usar (logout manual
+    // desde la app), para que quede revocado ahi tambien y no solo
+    // olvidado localmente.
+    @POST("api/auth/profesores/cerrar-sesion")
+    fun cerrarSesionServidor(@Body body: ValidarSesionRequest): Call<Unit>
 
     // idProfesor es obligatorio: el backend ahora requiere filtrar los
     // cursos por profesor, ya no se puede pedir la lista completa sin filtro.

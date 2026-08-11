@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [CursoEntity::class, AlumnoEntity::class, FirmaLocalEntity::class, MaximoGrupoEntity::class],
-    version = 7,
+    entities = [CursoEntity::class, AlumnoEntity::class, FirmaLocalEntity::class, MaximoGrupoEntity::class, ProfesorEntity::class],
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -91,6 +91,57 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Columna uuid para poder sincronizar firmas de forma idempotente
+        // (identificador estable por firma en vez de solo un conteo). Las
+        // filas que ya existian antes de esta migracion (firmas locales ya
+        // guardadas, sincronizadas o no) no traen uuid todavia, asi que se
+        // rellena cada una con un identificador distinto: no pueden quedar
+        // todas con el mismo valor por defecto, porque si dos firmas
+        // pendientes distintas comparten uuid, el servidor las trataria
+        // como si fueran la misma.
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE firmas_locales ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
+                val cursor = database.query("SELECT id FROM firmas_locales WHERE uuid = ''")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val id = it.getInt(0)
+                        database.execSQL(
+                            "UPDATE firmas_locales SET uuid = ? WHERE id = ?",
+                            arrayOf(java.util.UUID.randomUUID().toString(), id)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Tabla nueva para la copia local del profesor logueado (token +
+        // estado activo/inactivo), usada para validar la sesion contra el
+        // servidor en segundo plano sin depender de que la app este abierta.
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS profesor_sesion (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        nombre TEXT NOT NULL,
+                        token TEXT NOT NULL,
+                        activo INTEGER NOT NULL DEFAULT 1,
+                        ultimaVerificacion INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Recuerda el ultimo grupo filtrado por curso en Alumnos, para que
+        // sobreviva a cerrar/reabrir la app (con o sin pasar por Scanner).
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE cursos ADD COLUMN ultimoGrupoSeleccionado TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -98,7 +149,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "gestion_calificaciones.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .build()
                 INSTANCE = instance
                 instance

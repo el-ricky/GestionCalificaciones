@@ -9,7 +9,11 @@ data class SincronizarRequest(
 data class FirmaSincronizar(
     val matricula: String,
     val token: String,
-    val cantidad: Int
+    // Un uuid por cada firma local pendiente de este alumno/mes. El
+    // servidor los usa para no volver a contar una firma que ya recibio
+    // antes (idempotencia), en vez del "cantidad" anterior que no traia
+    // forma de distinguir un reintento de una firma realmente nueva.
+    val ids: List<String>
 )
 
 data class SincronizarResponse(

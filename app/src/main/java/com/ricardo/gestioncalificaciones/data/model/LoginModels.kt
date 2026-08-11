@@ -18,3 +18,14 @@ data class ProfesorLogin(
     val id: Int,
     val nombre: String
 )
+
+data class ValidarSesionRequest(
+    val id: Int,
+    val token: String
+)
+
+data class ValidarSesionResponse(
+    val valido: Boolean,
+    val activo: Boolean,
+    val nombre: String? = null
+)

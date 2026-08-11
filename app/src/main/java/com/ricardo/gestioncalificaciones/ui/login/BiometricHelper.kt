@@ -27,12 +27,15 @@ object BiometricHelper {
         }
     }
 
+    // Devuelve el BiometricPrompt creado para que quien lo llame pueda
+    // cancelarlo (ej. si la pantalla que lo pidio deja de tener sentido
+    // porque la sesion se invalido mientras el dialogo seguia abierto).
     fun autenticar(
         activity: FragmentActivity,
         onExito: () -> Unit,
         onError: (String) -> Unit,
         onCancelado: () -> Unit
-    ) {
+    ): BiometricPrompt {
         val executor = androidx.core.content.ContextCompat.getMainExecutor(activity)
 
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -62,5 +65,6 @@ object BiometricHelper {
             .build()
 
         prompt.authenticate(promptInfo)
+        return prompt
     }
 }
